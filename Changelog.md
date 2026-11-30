@@ -1,5 +1,12 @@
 # NEventStore Versions
 
+## Unreleased
+
+### Added
+
+- Added the installable `neventstore` consumer skill covering all seven packages and README installation instructions ([#551](https://github.com/NEventStore/NEventStore/issues/551)).
+- Added verified, release-versioned consumer references and a snapshot replay example after auditing the docs and wiki ([#553](https://github.com/NEventStore/NEventStore/issues/553)).
+
 ## 10.2.1
 
 Maintenance release to address security issues in dependencies and remove compilation warnings.
