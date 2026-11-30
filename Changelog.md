@@ -1,5 +1,11 @@
 # NEventStore Versions
 
+## Unreleased
+
+### Documentation
+
+- Refreshed the reviewable wiki pages for the current consumer APIs and provider boundaries ([#553](https://github.com/NEventStore/NEventStore/issues/553)).
+
 ## 10.2.1
 
 Maintenance release to address security issues in dependencies and remove compilation warnings.
