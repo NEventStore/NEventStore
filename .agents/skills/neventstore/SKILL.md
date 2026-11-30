@@ -13,3 +13,5 @@ description: Use NEventStore NuGet packages in .NET applications. Use when wirin
 3. Verify the result in the consumer project. Use an isolated store for examples and tests. Do not initialize, replay into, or migrate a production store as part of a smoke test.
 
 NuGet package IDs in the references describe the published package family. SQL and MongoDB persistence adapters ship separately. An NEventStore serializer package selects a payload format, not a persistence engine.
+
+The references include optional links to release-versioned sources for deeper reading. The skill does not require those links to be available.
