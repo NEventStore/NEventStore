@@ -1,0 +1,3 @@
+The previous guidance described historical SQL provider versions. In particular, do not copy an old table-hint workaround or assume that all versions have the same checkpoint behavior under row-versioning isolation.
+
+Check the SQL adapter's current dialect and release notes. Verify the configuration with overlapping commits and polling on the same database engine and isolation settings as production. The test should assert that committed events are not skipped and should account for replay. See the [SQL provider repository](https://github.com/NEventStore/NEventStore.Persistence.SQL) and [historical issue #31](https://github.com/NEventStore/NEventStore.Persistence.SQL/issues/31) for context.

@@ -1,0 +1,1 @@
+Start with the [Quick Start](Quick-Start) to write and replay a stream. Read the [Architectural Overview](Architectural-Overview) for the role of commits, snapshots and projections. For durable storage, choose a [persistence provider](Supported-Persistence-Engines) before configuring a serializer or initializing a database.
