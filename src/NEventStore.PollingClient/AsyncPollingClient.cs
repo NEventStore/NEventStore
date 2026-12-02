@@ -87,6 +87,7 @@ namespace NEventStore.PollingClient
 
             internal void Reset(long checkpoint, bool requireSafePolling)
             {
+                // An empty first poll must keep the caller's saved resume position.
                 ProcessedCheckpoint = checkpoint;
                 StopPolling = false;
                 _requireSafePolling = requireSafePolling;
@@ -140,6 +141,7 @@ namespace NEventStore.PollingClient
             private bool CompleteOnNext(ICommit value, bool goOn)
             {
                 StopPolling = !goOn;
+                // In safe mode, a stop does not acknowledge this commit; the next poll can redeliver it.
                 if (goOn || !_requireSafePolling)
                     ProcessedCheckpoint = value.CheckpointToken;
                 return goOn;
@@ -262,6 +264,7 @@ namespace NEventStore.PollingClient
             _commitSequencer = null;
             if (safePolling is not null)
             {
+                // The provider guarantees visibility order. Waiting for numeric gaps would delay valid reads.
                 _pollingFunc = (after, cancellationToken) =>
                     safePolling.ReadForPollingAsync(after, bucketId, _commitObserver, cancellationToken);
                 return;

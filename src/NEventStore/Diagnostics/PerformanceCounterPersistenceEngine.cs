@@ -76,6 +76,7 @@ namespace NEventStore.Diagnostics
             return _persistence.GetFrom(bucketId, startDate);
         }
 
+        // Forward the capability without claiming a stronger guarantee than the wrapped provider.
         /// <inheritdoc/>
         public bool SupportsSafeCheckpointPolling =>
             _persistence is ISafeCheckpointPolling { SupportsSafeCheckpointPolling: true };
