@@ -1,5 +1,11 @@
 # NEventStore Versions
 
+## Unreleased
+
+### Added
+
+- Added opt-in safe checkpoint polling for providers that guarantee resumable reads. The in-memory provider now publishes checkpoints in allocation order. Legacy polling stays available and MongoDB and SQL support are tracked separately. [#425](https://github.com/NEventStore/NEventStore/issues/425)
+
 ## 10.2.1
 
 Maintenance release to address security issues in dependencies and remove compilation warnings.

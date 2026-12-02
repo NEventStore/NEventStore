@@ -6,7 +6,7 @@ namespace NEventStore.Persistence
     /// <summary>
     ///    Represents a persistence decorator that allows for hooks to be injected into the pipeline.
     /// </summary>
-    public sealed class PipelineHooksAwarePersistStreamsDecorator : IPersistStreams
+    public sealed class PipelineHooksAwarePersistStreamsDecorator : IPersistStreams, ISafeCheckpointPolling
     {
         private static readonly ILogger Logger = LogFactory.BuildLogger(typeof(PipelineHooksAwarePersistStreamsDecorator));
         private readonly IPersistStreams _original;
@@ -259,10 +259,43 @@ namespace NEventStore.Persistence
             get { return _original.IsDisposed; }
         }
 
-        private IEnumerable<ICommit> ExecuteSelectCommitsHooks(IEnumerable<ICommit> commits)
+        /// <inheritdoc/>
+        public bool SupportsSafeCheckpointPolling =>
+            _original is ISafeCheckpointPolling { SupportsSafeCheckpointPolling: true };
+
+        /// <inheritdoc/>
+        public IEnumerable<ICommit> ReadForPolling(long afterCheckpoint, string? bucketId)
+        {
+            return ExecuteSelectCommitsHooks(RequireSafePolling().ReadForPolling(afterCheckpoint, bucketId),
+                preserveCheckpoint: true);
+        }
+
+        /// <inheritdoc/>
+        public Task ReadForPollingAsync(long afterCheckpoint, string? bucketId,
+            IAsyncObserver<ICommit> observer, CancellationToken cancellationToken = default)
+        {
+            var pipelineObserver = new PipelineHookObserver(_pipelineHooks, _pipelineHooksAsync,
+                observer, preserveCheckpoint: true);
+            return RequireSafePolling().ReadForPollingAsync(afterCheckpoint, bucketId, pipelineObserver, cancellationToken);
+        }
+
+        private ISafeCheckpointPolling RequireSafePolling() =>
+            _original is ISafeCheckpointPolling { SupportsSafeCheckpointPolling: true } safePolling
+                ? safePolling
+                : throw new NotSupportedException("The persistence provider does not support safe checkpoint polling.");
+
+        private static void EnsureCheckpointUnchanged(long originalCheckpoint, ICommit selected)
+        {
+            if (selected.CheckpointToken != originalCheckpoint)
+                throw new InvalidOperationException("A select hook must not change the checkpoint during safe polling.");
+        }
+
+        private IEnumerable<ICommit> ExecuteSelectCommitsHooks(IEnumerable<ICommit> commits,
+            bool preserveCheckpoint = false)
         {
             foreach (var commit in commits)
             {
+                long originalCheckpoint = preserveCheckpoint ? commit.CheckpointToken : 0;
                 ICommit? filtered = commit;
                 foreach (var hook in _pipelineHooks)
                 {
@@ -300,6 +333,8 @@ namespace NEventStore.Persistence
                 }
                 else
                 {
+                    if (preserveCheckpoint)
+                        EnsureCheckpointUnchanged(originalCheckpoint, filtered);
                     yield return filtered;
                 }
             }
@@ -310,16 +345,18 @@ namespace NEventStore.Persistence
             private readonly IEnumerable<IPipelineHook> _pipelineHooks;
             private readonly IEnumerable<IPipelineHookAsync> _pipelineHooksAsync;
             private readonly IAsyncObserver<ICommit> _observer;
+            private readonly bool _preserveCheckpoint;
 
             public PipelineHookObserver(
                 IEnumerable<IPipelineHook> pipelineHooks,
                 IEnumerable<IPipelineHookAsync> pipelineHooksAsync,
-                IAsyncObserver<ICommit> observer
+                IAsyncObserver<ICommit> observer, bool preserveCheckpoint = false
                 )
             {
                 _pipelineHooks = pipelineHooks;
                 _pipelineHooksAsync = pipelineHooksAsync;
                 _observer = observer;
+                _preserveCheckpoint = preserveCheckpoint;
             }
 
             public Task OnCompletedAsync(CancellationToken cancellationToken)
@@ -334,9 +371,12 @@ namespace NEventStore.Persistence
 
             public async Task<bool> OnNextAsync(ICommit value, CancellationToken cancellationToken)
             {
+                long originalCheckpoint = _preserveCheckpoint ? value.CheckpointToken : 0;
                 var commit = await ExecuteSelectCommitHooksAsync(value, cancellationToken).ConfigureAwait(false);
                 if (commit != null)
                 {
+                    if (_preserveCheckpoint)
+                        EnsureCheckpointUnchanged(originalCheckpoint, commit);
                     return await _observer.OnNextAsync(commit, cancellationToken).ConfigureAwait(false);
                 }
                 return true;

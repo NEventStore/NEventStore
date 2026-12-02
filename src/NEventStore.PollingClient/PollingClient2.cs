@@ -88,20 +88,25 @@ namespace NEventStore.PollingClient
         /// <summary>
         /// Start the polling client.
         /// </summary>
-        public void StartFrom(Int64 checkpointToken = 0)
+        public void StartFrom(Int64 checkpointToken = 0) => StartFrom(checkpointToken, false);
+
+        /// <summary>Starts polling all buckets, optionally requiring provider-guaranteed checkpoint ordering.</summary>
+        public void StartFrom(long checkpointToken, bool requireSafePolling)
         {
+            ConfigurePollingFunction(requireSafePolling: requireSafePolling);
             _checkpointToken = checkpointToken;
-            ConfigurePollingFunction();
             StartPollingThread();
         }
 
-        /// <summary>
-        /// Start the polling client.
-        /// </summary>
-        public void StartFromBucket(string bucketId, Int64 checkpointToken = 0)
+        /// <summary>Starts polling the specified bucket.</summary>
+        public void StartFromBucket(string bucketId, Int64 checkpointToken = 0) =>
+            StartFromBucket(bucketId, checkpointToken, false);
+
+        /// <summary>Starts polling one bucket, optionally requiring provider-guaranteed checkpoint ordering.</summary>
+        public void StartFromBucket(string bucketId, long checkpointToken, bool requireSafePolling)
         {
+            ConfigurePollingFunction(bucketId, requireSafePolling);
             _checkpointToken = checkpointToken;
-            ConfigurePollingFunction(bucketId);
             StartPollingThread();
         }
 
@@ -116,9 +121,14 @@ namespace NEventStore.PollingClient
         /// <summary>
         /// Configure the polling function to get commits from the store.
         /// </summary>
-        internal void ConfigurePollingFunction(string? bucketId = null)
+        internal void ConfigurePollingFunction(string? bucketId = null, bool requireSafePolling = false)
         {
-            if (bucketId == null)
+            if (requireSafePolling)
+            {
+                var safePolling = SafePolling.Require(_persistStreams);
+                _pollingFunc = () => safePolling.ReadForPolling(_checkpointToken, bucketId);
+            }
+            else if (bucketId == null)
                 _pollingFunc = () => _persistStreams.GetFrom(_checkpointToken);
             else
                 _pollingFunc = () => _persistStreams.GetFrom(bucketId, _checkpointToken);

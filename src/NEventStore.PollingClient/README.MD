@@ -1,5 +1,34 @@
 # Polling Client
 
+## Safe checkpoint polling
+
+When the provider advertises `ISafeCheckpointPolling`, use the existing clients
+with `requireSafePolling: true`:
+
+```csharp
+syncClient.StartFrom(savedCheckpoint, requireSafePolling: true);
+asyncClient.Start(savedCheckpoint, requireSafePolling: true);
+
+// Or poll a single bucket:
+syncClient.StartFromBucket(bucketId, savedCheckpoint, requireSafePolling: true);
+asyncClient.Start(bucketId, savedCheckpoint, requireSafePolling: true);
+```
+
+These are alternative start calls, not calls to start one client twice. The
+in-memory provider supports the capability. Check the provider's docs for any
+writer, reader, or maintenance restrictions. Requesting this mode on a provider
+that does not support it throws `NotSupportedException`; it does not fall back
+to legacy reads. Existing start overloads still use legacy polling.
+
+Safe polling does not wait for missing checkpoint numbers. Persist the original
+`commit.CheckpointToken` after successfully handling the commit. In safe mode,
+returning false from the async observer stops without advancing its internal
+position past that commit, so the commit may be delivered again. Pipeline hooks
+may intentionally filter commits, but they must not rewrite a checkpoint.
+A checkpoint belongs to a particular store and subscription; a destructive reset
+invalidates it, and safe polling does not repair previously missed commits.
+
+
 This project contains a 'reference' implementation of a Polling Client for NEventStore. 
 
 Its duty is to constantly ask the NEventStore if there are new commits made by the users, read them and dispatch the committed events to their handlers.

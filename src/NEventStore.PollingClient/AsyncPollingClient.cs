@@ -83,6 +83,14 @@ namespace NEventStore.PollingClient
             private readonly IAsyncObserver<ICommit> _observer;
 
             public bool StopPolling { get; private set; }
+            private bool _requireSafePolling;
+
+            internal void Reset(long checkpoint, bool requireSafePolling)
+            {
+                ProcessedCheckpoint = checkpoint;
+                StopPolling = false;
+                _requireSafePolling = requireSafePolling;
+            }
             /// <summary>
             /// The last correctly processed commit.
             /// </summary>
@@ -132,7 +140,8 @@ namespace NEventStore.PollingClient
             private bool CompleteOnNext(ICommit value, bool goOn)
             {
                 StopPolling = !goOn;
-                ProcessedCheckpoint = value.CheckpointToken;
+                if (goOn || !_requireSafePolling)
+                    ProcessedCheckpoint = value.CheckpointToken;
                 return goOn;
             }
 
@@ -211,45 +220,32 @@ namespace NEventStore.PollingClient
         /// <summary>
         /// Start the polling client.
         /// </summary>
-        public void Start(Int64 checkpointToken = 0)
+        public void Start(Int64 checkpointToken = 0) => Start(checkpointToken, false);
+
+        /// <summary>Starts polling all buckets, optionally requiring provider-guaranteed checkpoint ordering.</summary>
+        public void Start(long checkpointToken, bool requireSafePolling) =>
+            StartCore(null, checkpointToken, requireSafePolling);
+
+        /// <summary>Starts polling one bucket.</summary>
+        public void Start(string bucketId, Int64 checkpointToken = 0) =>
+            Start(bucketId, checkpointToken, false);
+
+        /// <summary>Starts polling one bucket, optionally requiring provider-guaranteed checkpoint ordering.</summary>
+        public void Start(string bucketId, long checkpointToken, bool requireSafePolling) =>
+            StartCore(bucketId, checkpointToken, requireSafePolling);
+
+        private void StartCore(string? bucketId, long checkpointToken, bool requireSafePolling)
         {
             lock (_startLock)
             {
                 if (_isDisposed)
-                {
                     throw new ObjectDisposedException(GetType().FullName);
-                }
 
                 if (_pollingTask is not null)
-                {
                     throw new InvalidOperationException("The polling client is already started.");
-                }
 
+                ConfigurePollingClient(checkpointToken, bucketId, requireSafePolling);
                 _cancellationTokenSource = new CancellationTokenSource();
-                ConfigurePollingClient(checkpointToken);
-                StartPollingThread(_cancellationTokenSource.Token);
-            }
-        }
-
-        /// <summary>
-        /// Start the polling client.
-        /// </summary>
-        public void Start(string bucketId, Int64 checkpointToken = 0)
-        {
-            lock (_startLock)
-            {
-                if (_isDisposed)
-                {
-                    throw new ObjectDisposedException(GetType().FullName);
-                }
-
-                if (_pollingTask is not null)
-                {
-                    throw new InvalidOperationException("The polling client is already started.");
-                }
-
-                _cancellationTokenSource = new CancellationTokenSource();
-                ConfigurePollingClient(checkpointToken, bucketId);
                 StartPollingThread(_cancellationTokenSource.Token);
             }
         }
@@ -257,9 +253,20 @@ namespace NEventStore.PollingClient
         /// <summary>
         /// Configure the polling function to get commits from the store.
         /// </summary>
-        internal void ConfigurePollingClient(Int64 checkpointToken = 0, string? bucketId = null)
+        internal void ConfigurePollingClient(Int64 checkpointToken = 0, string? bucketId = null,
+            bool requireSafePolling = false)
         {
+            var safePolling = requireSafePolling ? SafePolling.Require(_persistStreams) : null;
             _checkpointToken = checkpointToken;
+            _commitObserver.Reset(checkpointToken, requireSafePolling);
+            _commitSequencer = null;
+            if (safePolling is not null)
+            {
+                _pollingFunc = (after, cancellationToken) =>
+                    safePolling.ReadForPollingAsync(after, bucketId, _commitObserver, cancellationToken);
+                return;
+            }
+
             IAsyncObserver<ICommit> commitObserver;
             if (_holeDetectionWaitInterval > 0)
             {
