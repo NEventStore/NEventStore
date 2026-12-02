@@ -22,6 +22,7 @@ namespace NEventStore.Persistence.InMemory
 #endif
         private bool _disposed;
         private long _checkpoint;
+        // Tests can pause a writer between allocation and publication to check their ordering.
         private readonly Action<long>? _checkpointAllocated;
 
         /// <summary>Creates an in-memory persistence engine.</summary>
@@ -207,6 +208,7 @@ namespace NEventStore.Persistence.InMemory
                 commit = this[attempt.BucketId].Commit(attempt, NextCheckpoint);
                 _commitsByCheckpoint.Add(commit);
             }
+            // Keep logging outside the store-wide lock so it cannot delay other writers while the lock is held.
             if (Logger.IsEnabled(LogLevel.Debug))
                 Logger.LogDebug(Resources.UpdatingStreamHead, commit.StreamId, commit.BucketId);
             return commit;

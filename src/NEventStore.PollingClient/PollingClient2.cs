@@ -125,6 +125,7 @@ namespace NEventStore.PollingClient
         {
             if (requireSafePolling)
             {
+                // Fail at startup rather than silently fall back to reads that can miss late commits.
                 var safePolling = SafePolling.Require(_persistStreams);
                 _pollingFunc = () => safePolling.ReadForPolling(_checkpointToken, bucketId);
             }
