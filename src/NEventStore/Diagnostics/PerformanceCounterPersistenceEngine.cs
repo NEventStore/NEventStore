@@ -10,6 +10,7 @@ namespace NEventStore.Diagnostics
     /// <summary>
     /// Decorate an IPersistStreams implementation with performance counters.
     /// </summary>
+    /// <remarks>Safe polling is available only when the wrapped provider supports it.</remarks>
     public class PerformanceCounterPersistenceEngine : IPersistStreams, ISafeCheckpointPolling
     {
         private readonly PerformanceCounters _counters;
@@ -76,7 +77,6 @@ namespace NEventStore.Diagnostics
             return _persistence.GetFrom(bucketId, startDate);
         }
 
-        // Forward the capability without claiming a stronger guarantee than the wrapped provider.
         /// <inheritdoc/>
         public bool SupportsSafeCheckpointPolling =>
             _persistence is ISafeCheckpointPolling { SupportsSafeCheckpointPolling: true };

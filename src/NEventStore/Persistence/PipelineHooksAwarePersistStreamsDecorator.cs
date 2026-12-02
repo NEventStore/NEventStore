@@ -284,7 +284,10 @@ namespace NEventStore.Persistence
                 ? safePolling
                 : throw new NotSupportedException("The persistence provider does not support safe checkpoint polling.");
 
-        // A hook may filter or transform a commit, but only the provider can issue its resume checkpoint.
+        /// <summary>Rejects changes to the provider-issued resume checkpoint by selection hooks.</summary>
+        /// <param name="originalCheckpoint">The checkpoint issued by the provider before hooks ran.</param>
+        /// <param name="selected">The commit selected by the hooks.</param>
+        /// <exception cref="InvalidOperationException">The selected commit carries a different checkpoint.</exception>
         private static void EnsureCheckpointUnchanged(long originalCheckpoint, ICommit selected)
         {
             if (selected.CheckpointToken != originalCheckpoint)

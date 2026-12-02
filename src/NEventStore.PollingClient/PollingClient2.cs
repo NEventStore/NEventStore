@@ -85,12 +85,14 @@ namespace NEventStore.PollingClient
         /// </summary>
         public String? LastPollingError { get; private set; }
 
-        /// <summary>
-        /// Start the polling client.
-        /// </summary>
+        /// <summary>Starts legacy polling across all buckets.</summary>
+        /// <param name="checkpointToken">The last successfully processed checkpoint, or zero to start at the beginning.</param>
         public void StartFrom(Int64 checkpointToken = 0) => StartFrom(checkpointToken, false);
 
-        /// <summary>Starts polling all buckets, optionally requiring provider-guaranteed checkpoint ordering.</summary>
+        /// <summary>Starts polling across all buckets.</summary>
+        /// <param name="checkpointToken">The last successfully processed checkpoint, or zero to start at the beginning.</param>
+        /// <param name="requireSafePolling"><see langword="true"/> to require safe polling; <see langword="false"/> to use legacy polling.</param>
+        /// <exception cref="NotSupportedException">Safe polling was requested, but the persistence provider does not support it.</exception>
         public void StartFrom(long checkpointToken, bool requireSafePolling)
         {
             ConfigurePollingFunction(requireSafePolling: requireSafePolling);
@@ -98,11 +100,17 @@ namespace NEventStore.PollingClient
             StartPollingThread();
         }
 
-        /// <summary>Starts polling the specified bucket.</summary>
+        /// <summary>Starts legacy polling for the specified bucket.</summary>
+        /// <param name="bucketId">The bucket to poll.</param>
+        /// <param name="checkpointToken">The last successfully processed checkpoint, or zero to start at the beginning.</param>
         public void StartFromBucket(string bucketId, Int64 checkpointToken = 0) =>
             StartFromBucket(bucketId, checkpointToken, false);
 
-        /// <summary>Starts polling one bucket, optionally requiring provider-guaranteed checkpoint ordering.</summary>
+        /// <summary>Starts polling for the specified bucket.</summary>
+        /// <param name="bucketId">The bucket to poll.</param>
+        /// <param name="checkpointToken">The last successfully processed checkpoint, or zero to start at the beginning.</param>
+        /// <param name="requireSafePolling"><see langword="true"/> to require safe polling; <see langword="false"/> to use legacy polling.</param>
+        /// <exception cref="NotSupportedException">Safe polling was requested, but the persistence provider does not support it.</exception>
         public void StartFromBucket(string bucketId, long checkpointToken, bool requireSafePolling)
         {
             ConfigurePollingFunction(bucketId, requireSafePolling);
@@ -118,9 +126,10 @@ namespace NEventStore.PollingClient
             _pollingWakeUpTimer.Start();
         }
 
-        /// <summary>
-        /// Configure the polling function to get commits from the store.
-        /// </summary>
+        /// <summary>Selects a safe or legacy read for the requested bucket scope.</summary>
+        /// <param name="bucketId">The bucket to poll, or <see langword="null"/> to poll all buckets.</param>
+        /// <param name="requireSafePolling"><see langword="true"/> to require safe polling; <see langword="false"/> to use legacy polling.</param>
+        /// <exception cref="NotSupportedException">Safe polling was requested, but the persistence provider does not support it.</exception>
         internal void ConfigurePollingFunction(string? bucketId = null, bool requireSafePolling = false)
         {
             if (requireSafePolling)

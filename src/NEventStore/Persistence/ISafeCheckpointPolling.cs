@@ -11,16 +11,22 @@ namespace NEventStore.Persistence
     /// </remarks>
     public interface ISafeCheckpointPolling
     {
-        /// <summary>Whether this persistence instance supports safe polling in its current configuration.</summary>
+        /// <summary>Gets a value indicating whether this instance supports safe polling in its current configuration.</summary>
+        /// <value><see langword="true"/> if it supports safe polling; otherwise, <see langword="false"/>.</value>
         bool SupportsSafeCheckpointPolling { get; }
 
-        /// <summary>Reads resumable commits after <paramref name="afterCheckpoint"/>. A null bucket reads all buckets.</summary>
+        /// <summary>Reads commits that can safely serve as resume checkpoints.</summary>
+        /// <param name="afterCheckpoint">The exclusive lower bound for returned checkpoints.</param>
+        /// <param name="bucketId">The bucket to read, or <see langword="null"/> to read all buckets.</param>
+        /// <returns>Matching commits in ascending checkpoint order.</returns>
         IEnumerable<ICommit> ReadForPolling(long afterCheckpoint, string? bucketId);
 
-        /// <summary>
-        /// Delivers resumable commits after <paramref name="afterCheckpoint"/> to the observer.
-        /// A null bucket reads all buckets; returning false from the observer stops the read.
-        /// </summary>
+        /// <summary>Delivers commits that can safely serve as resume checkpoints.</summary>
+        /// <param name="afterCheckpoint">The exclusive lower bound for returned checkpoints.</param>
+        /// <param name="bucketId">The bucket to read, or <see langword="null"/> to read all buckets.</param>
+        /// <param name="observer">The recipient of matching commits. Returning <see langword="false"/> from its next callback stops the read.</param>
+        /// <param name="cancellationToken">The token used to request cancellation.</param>
+        /// <returns>A task that represents the asynchronous read.</returns>
         Task ReadForPollingAsync(long afterCheckpoint, string? bucketId, IAsyncObserver<ICommit> observer,
             CancellationToken cancellationToken = default);
     }
