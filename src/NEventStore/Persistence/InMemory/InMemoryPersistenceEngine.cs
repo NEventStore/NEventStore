@@ -22,12 +22,13 @@ namespace NEventStore.Persistence.InMemory
 #endif
         private bool _disposed;
         private long _checkpoint;
-        // Tests can pause a writer between allocation and publication to check their ordering.
         private readonly Action<long>? _checkpointAllocated;
 
         /// <summary>Creates an in-memory persistence engine.</summary>
         public InMemoryPersistenceEngine() { }
 
+        /// <summary>Creates an in-memory engine with a test hook for checkpoint publication.</summary>
+        /// <param name="checkpointAllocated">The callback invoked after checkpoint allocation and before publication.</param>
         internal InMemoryPersistenceEngine(Action<long> checkpointAllocated)
         {
             _checkpointAllocated = checkpointAllocated;
