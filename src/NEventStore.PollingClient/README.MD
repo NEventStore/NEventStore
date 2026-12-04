@@ -1,20 +1,56 @@
 # Polling Client
 
-This project contains a 'reference' implementation of a Polling Client for NEventStore. 
+This project provides reference polling clients that dispatch NEventStore
+commits to application handlers. See the [polling configuration guide](../../docs/Polling.md)
+for choosing a mode, configuring storage, and restarting from a saved checkpoint.
 
-Its duty is to constantly ask the NEventStore if there are new commits made by the users, read them and dispatch the committed events to their handlers.
+## Legacy async sequencer
 
-You are encouraged to write your own PollingClient that suits your needs, you can use the code in this project as a starting point.
+Timed gap detection is optional and available only in `AsyncPollingClient`.
+Start the client in legacy mode with a positive gap-retry delay:
 
-## New Polling client without RX	
+```csharp
+using var legacy = new AsyncPollingClient(
+    store.Advanced, observer, waitInterval: 100, holeDetectionWaitInterval: 500,
+    maxNumOfRetriesBeforeSkip: 3);
+legacy.Start(savedCheckpoint);
+```
 
-To remove dependency from RX library, the old PollingClient was removed from the project. 
+Both delays are in milliseconds. `waitInterval` defaults to 100 and applies
+between idle polls. `holeDetectionWaitInterval` defaults to 0 (sequencer off)
+and applies between gap retries. Omit `maxNumOfRetriesBeforeSkip` to keep
+the default of five retries, or pass a positive count as shown above. A
+late commit can still be missed after a gap is skipped and a higher
+checkpoint is saved.
 
-The entire code for OldPollingClient is included in this README, If you still need it in your project you can simply include this class in your code as well as the dependencies from RX.
+## Safe checkpoint polling
 
-With the new PollingClient2 you should simply pass a Function that will be called to handle the commit, you can use Rx if you like that approach approach, or even better you can use TPL Dataflow that is probably more suited.
+Configure and initialize a compatible provider before starting the poller.
+The built-in in-memory provider supports the capability. With database
+providers, follow their reader and writer setup instructions.
 
-If you want to use the new polling client with RX you can look at PollingClientRx inside Test project.
+```csharp
+// Choose one start call for the client and scope you want:
+syncClient.StartFrom(savedCheckpoint, requireSafePolling: true);
+asyncClient.Start(savedCheckpoint, requireSafePolling: true);
+
+// Or poll a single bucket:
+syncClient.StartFromBucket(bucketId, savedCheckpoint, requireSafePolling: true);
+asyncClient.Start(bucketId, savedCheckpoint, requireSafePolling: true);
+```
+
+Safe mode bypasses the timed sequencer and fails at startup if the provider
+does not advertise support. Legacy start overloads remain unchanged. Save the
+original checkpoint after handling the commit successfully and use it to
+resume. See the [full setup and recovery examples](../../docs/Polling.md#save-stop-and-resume)
+for handling errors, stopping, and restarting.
+
+## Historical Rx-based client
+
+The historical Rx-based client is no longer part of the package. It is not
+the timed async sequencer described above. The original code is kept below
+for reference; it requires Rx dependencies. See the `PollingClientRx` test
+for an example of using Rx with `PollingClient2`.
 
 ### Old Polling Client Code
 	

@@ -10,7 +10,8 @@ namespace NEventStore.Diagnostics
     /// <summary>
     /// Decorate an IPersistStreams implementation with performance counters.
     /// </summary>
-    public class PerformanceCounterPersistenceEngine : IPersistStreams
+    /// <remarks>Safe polling is available only when the wrapped provider supports it.</remarks>
+    public class PerformanceCounterPersistenceEngine : IPersistStreams, ISafeCheckpointPolling
     {
         private readonly PerformanceCounters _counters;
         private readonly IPersistStreams _persistence;
@@ -75,6 +76,24 @@ namespace NEventStore.Diagnostics
         {
             return _persistence.GetFrom(bucketId, startDate);
         }
+
+        /// <inheritdoc/>
+        public bool SupportsSafeCheckpointPolling =>
+            _persistence is ISafeCheckpointPolling { SupportsSafeCheckpointPolling: true };
+
+        /// <inheritdoc/>
+        public IEnumerable<ICommit> ReadForPolling(long afterCheckpoint, string? bucketId) =>
+            RequireSafePolling().ReadForPolling(afterCheckpoint, bucketId);
+
+        /// <inheritdoc/>
+        public Task ReadForPollingAsync(long afterCheckpoint, string? bucketId,
+            IAsyncObserver<ICommit> observer, CancellationToken cancellationToken = default) =>
+            RequireSafePolling().ReadForPollingAsync(afterCheckpoint, bucketId, observer, cancellationToken);
+
+        private ISafeCheckpointPolling RequireSafePolling() =>
+            _persistence is ISafeCheckpointPolling { SupportsSafeCheckpointPolling: true } safePolling
+                ? safePolling
+                : throw new NotSupportedException("The persistence provider does not support safe checkpoint polling.");
 
         /// <inheritdoc/>
         public IEnumerable<ICommit> GetFrom(Int64 checkpointToken)

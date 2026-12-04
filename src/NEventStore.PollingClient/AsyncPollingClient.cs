@@ -22,15 +22,17 @@ namespace NEventStore.PollingClient
             /// How many retries we did on a hole.
             /// </summary>
             public int NumOfRetries { get; private set; }
-            /// <summary>
-            /// Max number of retries before skipping the hole.
-            /// </summary>
-            public int MaxNumOfRetriesBeforeSkip { get; set; } = 5;
+            private readonly int _maxNumOfRetriesBeforeSkip;
 
-            public CommitSequencer(AsyncPollingClientObserver observer, long checkpoint)
+            /// <summary>Starts gap detection at the saved checkpoint with this client's retry limit.</summary>
+            /// <param name="observer">The observer that tracks delivered checkpoints.</param>
+            /// <param name="checkpoint">The last processed checkpoint.</param>
+            /// <param name="maxNumOfRetriesBeforeSkip">The number of retries before offering a higher commit.</param>
+            public CommitSequencer(AsyncPollingClientObserver observer, long checkpoint, int maxNumOfRetriesBeforeSkip)
             {
                 _observer = observer;
                 _observer.ProcessedCheckpoint = checkpoint;
+                _maxNumOfRetriesBeforeSkip = maxNumOfRetriesBeforeSkip;
             }
 
             public Task OnCompletedAsync(CancellationToken cancellationToken = default)
@@ -47,7 +49,7 @@ namespace NEventStore.PollingClient
             {
                 if (value.CheckpointToken != _observer.ProcessedCheckpoint + 1)
                 {
-                    if (NumOfRetries < MaxNumOfRetriesBeforeSkip)
+                    if (NumOfRetries < _maxNumOfRetriesBeforeSkip)
                     {
                         NumOfRetries++;
                         if (_logger.IsEnabled(LogLevel.Debug))
@@ -83,6 +85,18 @@ namespace NEventStore.PollingClient
             private readonly IAsyncObserver<ICommit> _observer;
 
             public bool StopPolling { get; private set; }
+            private bool _requireSafePolling;
+
+            /// <summary>Resets the observer to the caller's saved resume position.</summary>
+            /// <param name="checkpoint">The last successfully processed checkpoint.</param>
+            /// <param name="requireSafePolling"><see langword="true"/> to require safe polling; <see langword="false"/> to use legacy polling.</param>
+            internal void Reset(long checkpoint, bool requireSafePolling)
+            {
+                // An empty first poll must keep the caller's saved resume position.
+                ProcessedCheckpoint = checkpoint;
+                StopPolling = false;
+                _requireSafePolling = requireSafePolling;
+            }
             /// <summary>
             /// The last correctly processed commit.
             /// </summary>
@@ -132,7 +146,9 @@ namespace NEventStore.PollingClient
             private bool CompleteOnNext(ICommit value, bool goOn)
             {
                 StopPolling = !goOn;
-                ProcessedCheckpoint = value.CheckpointToken;
+                // In safe mode, a stop does not acknowledge this commit; the next poll can redeliver it.
+                if (goOn || !_requireSafePolling)
+                    ProcessedCheckpoint = value.CheckpointToken;
                 return goOn;
             }
 
@@ -154,6 +170,8 @@ namespace NEventStore.PollingClient
         private readonly AsyncPollingClientObserver _commitObserver;
         private readonly Int32 _waitInterval;
         private readonly int _holeDetectionWaitInterval;
+        private const int DefaultMaxNumOfRetriesBeforeSkip = 5;
+        private readonly int _maxNumOfRetriesBeforeSkip;
         private Func<long, CancellationToken, Task>? _pollingFunc;
         private Int64 _checkpointToken;
         private CancellationTokenSource? _cancellationTokenSource;
@@ -174,6 +192,26 @@ namespace NEventStore.PollingClient
             IAsyncObserver<ICommit> commitObserver,
             Int32 waitInterval = 100,
             Int32 holeDetectionWaitInterval = 0)
+            : this(persistStreams, commitObserver, waitInterval, holeDetectionWaitInterval, DefaultMaxNumOfRetriesBeforeSkip)
+        {
+            // Keep the original constructor signature and five-retry behavior for existing callers.
+        }
+
+        /// <summary>Creates a polling client with a custom retry limit for legacy gap detection.</summary>
+        /// <param name="persistStreams">The store to poll.</param>
+        /// <param name="commitObserver">The observer to notify.</param>
+        /// <param name="waitInterval">The delay in milliseconds between idle polls.</param>
+        /// <param name="holeDetectionWaitInterval">The delay in milliseconds between legacy gap retries; zero disables gap detection.</param>
+        /// <param name="maxNumOfRetriesBeforeSkip">The positive number of retries before offering a higher commit.</param>
+        /// <remarks>Safe polling bypasses timed gap detection and does not use this limit.</remarks>
+        /// <exception cref="ArgumentNullException"><paramref name="persistStreams"/> or <paramref name="commitObserver"/> is null.</exception>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxNumOfRetriesBeforeSkip"/> is less than one.</exception>
+        public AsyncPollingClient(
+            IPersistStreams persistStreams,
+            IAsyncObserver<ICommit> commitObserver,
+            Int32 waitInterval,
+            Int32 holeDetectionWaitInterval,
+            Int32 maxNumOfRetriesBeforeSkip)
         {
             if (commitObserver is null)
             {
@@ -185,6 +223,11 @@ namespace NEventStore.PollingClient
             _logger = LogFactory.BuildLogger(GetType());
             _waitInterval = waitInterval;
             _holeDetectionWaitInterval = holeDetectionWaitInterval;
+            if (maxNumOfRetriesBeforeSkip < 1)
+            {
+                throw new ArgumentOutOfRangeException(nameof(maxNumOfRetriesBeforeSkip), "The retry count must be positive.");
+            }
+            _maxNumOfRetriesBeforeSkip = maxNumOfRetriesBeforeSkip;
             LastActivityTimestamp = DateTime.UtcNow;
         }
 
@@ -208,62 +251,72 @@ namespace NEventStore.PollingClient
         private readonly object _startLock = new object();
 #endif
 
-        /// <summary>
-        /// Start the polling client.
-        /// </summary>
-        public void Start(Int64 checkpointToken = 0)
+        /// <summary>Starts legacy polling across all buckets.</summary>
+        /// <param name="checkpointToken">The last successfully processed checkpoint, or zero to start at the beginning.</param>
+        public void Start(Int64 checkpointToken = 0) => Start(checkpointToken, false);
+
+        /// <summary>Starts polling across all buckets.</summary>
+        /// <param name="checkpointToken">The last successfully processed checkpoint, or zero to start at the beginning.</param>
+        /// <param name="requireSafePolling"><see langword="true"/> to require safe polling; <see langword="false"/> to use legacy polling.</param>
+        /// <exception cref="NotSupportedException">Safe polling was requested, but the persistence provider does not support it.</exception>
+        public void Start(long checkpointToken, bool requireSafePolling) =>
+            StartCore(null, checkpointToken, requireSafePolling);
+
+        /// <summary>Starts legacy polling for the specified bucket.</summary>
+        /// <param name="bucketId">The bucket to poll.</param>
+        /// <param name="checkpointToken">The last successfully processed checkpoint, or zero to start at the beginning.</param>
+        public void Start(string bucketId, Int64 checkpointToken = 0) =>
+            Start(bucketId, checkpointToken, false);
+
+        /// <summary>Starts polling for the specified bucket.</summary>
+        /// <param name="bucketId">The bucket to poll.</param>
+        /// <param name="checkpointToken">The last successfully processed checkpoint, or zero to start at the beginning.</param>
+        /// <param name="requireSafePolling"><see langword="true"/> to require safe polling; <see langword="false"/> to use legacy polling.</param>
+        /// <exception cref="NotSupportedException">Safe polling was requested, but the persistence provider does not support it.</exception>
+        public void Start(string bucketId, long checkpointToken, bool requireSafePolling) =>
+            StartCore(bucketId, checkpointToken, requireSafePolling);
+
+        private void StartCore(string? bucketId, long checkpointToken, bool requireSafePolling)
         {
             lock (_startLock)
             {
                 if (_isDisposed)
-                {
                     throw new ObjectDisposedException(GetType().FullName);
-                }
 
                 if (_pollingTask is not null)
-                {
                     throw new InvalidOperationException("The polling client is already started.");
-                }
 
+                ConfigurePollingClient(checkpointToken, bucketId, requireSafePolling);
                 _cancellationTokenSource = new CancellationTokenSource();
-                ConfigurePollingClient(checkpointToken);
                 StartPollingThread(_cancellationTokenSource.Token);
             }
         }
 
-        /// <summary>
-        /// Start the polling client.
-        /// </summary>
-        public void Start(string bucketId, Int64 checkpointToken = 0)
+        /// <summary>Selects a safe or legacy read for the requested bucket scope.</summary>
+        /// <param name="checkpointToken">The last successfully processed checkpoint, or zero to start at the beginning.</param>
+        /// <param name="bucketId">The bucket to poll, or <see langword="null"/> to poll all buckets.</param>
+        /// <param name="requireSafePolling"><see langword="true"/> to require safe polling; <see langword="false"/> to use legacy polling.</param>
+        /// <exception cref="NotSupportedException">Safe polling was requested, but the persistence provider does not support it.</exception>
+        internal void ConfigurePollingClient(Int64 checkpointToken = 0, string? bucketId = null,
+            bool requireSafePolling = false)
         {
-            lock (_startLock)
-            {
-                if (_isDisposed)
-                {
-                    throw new ObjectDisposedException(GetType().FullName);
-                }
-
-                if (_pollingTask is not null)
-                {
-                    throw new InvalidOperationException("The polling client is already started.");
-                }
-
-                _cancellationTokenSource = new CancellationTokenSource();
-                ConfigurePollingClient(checkpointToken, bucketId);
-                StartPollingThread(_cancellationTokenSource.Token);
-            }
-        }
-
-        /// <summary>
-        /// Configure the polling function to get commits from the store.
-        /// </summary>
-        internal void ConfigurePollingClient(Int64 checkpointToken = 0, string? bucketId = null)
-        {
+            var safePolling = requireSafePolling ? SafePolling.Require(_persistStreams) : null;
             _checkpointToken = checkpointToken;
+            _commitObserver.Reset(checkpointToken, requireSafePolling);
+            _commitSequencer = null;
+            if (safePolling is not null)
+            {
+                // The provider guarantees visibility order. Waiting for numeric gaps would delay valid reads.
+                _pollingFunc = (after, cancellationToken) =>
+                    safePolling.ReadForPollingAsync(after, bucketId, _commitObserver, cancellationToken);
+                return;
+            }
+
             IAsyncObserver<ICommit> commitObserver;
             if (_holeDetectionWaitInterval > 0)
             {
-                _commitSequencer = new CommitSequencer(_commitObserver, _checkpointToken);
+                // Only legacy polling uses the configured retry limit; safe polling returned above.
+                _commitSequencer = new CommitSequencer(_commitObserver, _checkpointToken, _maxNumOfRetriesBeforeSkip);
                 commitObserver = _commitSequencer;
             }
             else

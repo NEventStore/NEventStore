@@ -8,7 +8,7 @@ namespace NEventStore.Persistence.InMemory
     /// <summary>
     /// Represents an in-memory persistence engine.
     /// </summary>
-    public class InMemoryPersistenceEngine : IPersistStreams
+    public class InMemoryPersistenceEngine : IPersistStreams, ISafeCheckpointPolling
     {
         private static readonly ILogger Logger = LogFactory.BuildLogger(typeof(InMemoryPersistenceEngine));
         private readonly ConcurrentDictionary<string, Bucket> _buckets = new();
@@ -22,6 +22,17 @@ namespace NEventStore.Persistence.InMemory
 #endif
         private bool _disposed;
         private long _checkpoint;
+        private readonly Action<long>? _checkpointAllocated;
+
+        /// <summary>Creates an in-memory persistence engine.</summary>
+        public InMemoryPersistenceEngine() { }
+
+        /// <summary>Creates an in-memory engine with a test hook for checkpoint publication.</summary>
+        /// <param name="checkpointAllocated">The callback invoked after checkpoint allocation and before publication.</param>
+        internal InMemoryPersistenceEngine(Action<long> checkpointAllocated)
+        {
+            _checkpointAllocated = checkpointAllocated;
+        }
 
         private Bucket this[string bucketId]
         {
@@ -159,9 +170,27 @@ namespace NEventStore.Persistence.InMemory
             return this[bucketId].GetFrom(streamId, minRevision, maxRevision);
         }
 
+        /// <inheritdoc/>
+        public bool SupportsSafeCheckpointPolling => true;
+
+        /// <inheritdoc/>
+        public IEnumerable<ICommit> ReadForPolling(long afterCheckpoint, string? bucketId)
+        {
+            return bucketId is null ? GetFrom(afterCheckpoint) : GetFrom(bucketId, afterCheckpoint);
+        }
+
+        /// <inheritdoc/>
+        public Task ReadForPollingAsync(long afterCheckpoint, string? bucketId,
+            IAsyncObserver<ICommit> observer, CancellationToken cancellationToken = default)
+        {
+            return ObserveDataStream(() => ReadForPolling(afterCheckpoint, bucketId), observer, cancellationToken);
+        }
+
         private long NextCheckpoint()
         {
-            return Interlocked.Increment(ref _checkpoint);
+            long checkpoint = Interlocked.Increment(ref _checkpoint);
+            _checkpointAllocated?.Invoke(checkpoint);
+            return checkpoint;
         }
 
         /// <inheritdoc/>
@@ -172,8 +201,17 @@ namespace NEventStore.Persistence.InMemory
             {
                 Logger.LogDebug(Resources.AttemptingToCommit, attempt.CommitId, attempt.StreamId, attempt.BucketId, attempt.CommitSequence);
             }
-            var commit = this[attempt.BucketId].Commit(attempt, NextCheckpoint);
-            RegisterCommit(commit);
+            // Allocate and publish under the same store-wide lock so a concurrent
+            // writer in another bucket cannot publish a higher checkpoint first.
+            InMemoryCommit commit;
+            lock (_commitsByCheckpointSync)
+            {
+                commit = this[attempt.BucketId].Commit(attempt, NextCheckpoint);
+                _commitsByCheckpoint.Add(commit);
+            }
+            // Keep logging outside the store-wide lock so it cannot delay other writers while the lock is held.
+            if (Logger.IsEnabled(LogLevel.Debug))
+                Logger.LogDebug(Resources.UpdatingStreamHead, commit.StreamId, commit.BucketId);
             return commit;
         }
 
@@ -425,17 +463,6 @@ namespace NEventStore.Persistence.InMemory
                 Logger.LogWarning(Resources.AlreadyDisposed);
             }
             throw new ObjectDisposedException(Resources.AlreadyDisposed);
-        }
-
-        private void RegisterCommit(InMemoryCommit commit)
-        {
-            lock (_commitsByCheckpointSync)
-            {
-                // Checkpoints are monotonically increasing, but use a binary-search insert point
-                // so the index stays correct even if the storage strategy changes later.
-                int insertIndex = CheckpointSearch.FindCheckpointInsertIndex(_commitsByCheckpoint, commit.CheckpointToken);
-                _commitsByCheckpoint.Insert(insertIndex, commit);
-            }
         }
 
         private void RemoveGlobalCommits(IReadOnlyCollection<InMemoryCommit> commits)
@@ -836,10 +863,6 @@ namespace NEventStore.Persistence.InMemory
                     InsertCommit(commit);
                     _potentialDuplicates.Add(new IdentityForDuplicationDetection(commit));
                     _potentialConflicts.Add(new IdentityForConcurrencyConflictDetection(commit));
-                    if (Logger.IsEnabled(LogLevel.Debug))
-                    {
-                        Logger.LogDebug(Resources.UpdatingStreamHead, commit.StreamId, commit.BucketId);
-                    }
 
                     // A commit advances the head revision but must preserve whatever snapshot
                     // revision was already recorded for the stream. Resetting that value would make

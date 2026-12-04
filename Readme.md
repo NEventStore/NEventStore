@@ -34,6 +34,8 @@ Documentation
 
 Please see the [documentation](https://github.com/NEventStore/NEventStore/wiki) to get started and for more information.
 
+See [configuring commit polling](docs/Polling.md) for PollingClient setup and checkpoint recovery.
+
 ChangeLog can be [found here](https://github.com/NEventStore/NEventStore/blob/master/Changelog.md)
 
 ### Developed with:
