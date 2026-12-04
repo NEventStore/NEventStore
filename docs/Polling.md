@@ -20,7 +20,8 @@ legacy `Start` overload. Both intervals are in milliseconds.
 
 ```csharp
 using var legacy = new AsyncPollingClient(
-    store.Advanced, observer, waitInterval: 100, holeDetectionWaitInterval: 500);
+    store.Advanced, observer, waitInterval: 100, holeDetectionWaitInterval: 500,
+    maxNumOfRetriesBeforeSkip: 3);
 legacy.Start(savedCheckpoint);
 // For a single bucket, use legacy.Start(bucketId, savedCheckpoint) instead.
 ```
@@ -30,11 +31,11 @@ legacy.Start(savedCheckpoint);
 - `holeDetectionWaitInterval` defaults to **0** (sequencer disabled). A positive
   value is the pause before retrying from the same checkpoint when the next
   returned commit is not the expected consecutive number.
-- The sequencer retries up to **five times** while the gap remains visible.
-  That retry count is internal; there is no public setting for it. At 500 ms per
-  retry, a continuously visible gap adds about 2.5 seconds of waiting, plus the
-  time spent querying. If the gap persists, the sequencer logs a warning and
-  offers the higher commit to the handler.
+- The original constructor uses **five retries**. To override that count, pass
+  a positive `maxNumOfRetriesBeforeSkip` to the overload shown above. The example
+  retries **three times** at 500 ms per retry, about 1.5 seconds of waiting plus
+  query time while the gap remains visible. If it persists, the sequencer logs a
+  warning and offers the higher commit to the handler.
 - Rollbacks, deleted commits, pipeline filters, and commits in other buckets
   can all create legitimate gaps. If a lower commit arrives after the higher
   one has been handled and saved, a restart from the saved checkpoint will
@@ -77,7 +78,8 @@ safe.StartFrom(savedCheckpoint, requireSafePolling: true);
 
 These types are in `NEventStore.PollingClient`; event store and commit types are
 in `NEventStore`. Safe polling bypasses timed gap detection even if an async
-client was constructed with a positive `holeDetectionWaitInterval`. If the
+client was constructed with a positive `holeDetectionWaitInterval` or custom
+`maxNumOfRetriesBeforeSkip`. If the
 provider does not advertise support, startup throws `NotSupportedException`
 instead of silently using legacy polling. Legacy start overloads remain unchanged.
 

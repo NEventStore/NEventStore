@@ -11,15 +11,17 @@ Start the client in legacy mode with a positive gap-retry delay:
 
 ```csharp
 using var legacy = new AsyncPollingClient(
-    store.Advanced, observer, waitInterval: 100, holeDetectionWaitInterval: 500);
+    store.Advanced, observer, waitInterval: 100, holeDetectionWaitInterval: 500,
+    maxNumOfRetriesBeforeSkip: 3);
 legacy.Start(savedCheckpoint);
 ```
 
 Both delays are in milliseconds. `waitInterval` defaults to 100 and applies
 between idle polls. `holeDetectionWaitInterval` defaults to 0 (sequencer off)
-and applies before each of five retries while a gap persists. The retry
-count is not publicly configurable. A late commit can still be missed after
-a gap has been skipped and a higher checkpoint saved.
+and applies between gap retries. Omit `maxNumOfRetriesBeforeSkip` to keep
+the default of five retries, or pass a positive count as shown above. A
+late commit can still be missed after a gap is skipped and a higher
+checkpoint is saved.
 
 ## Safe checkpoint polling
 

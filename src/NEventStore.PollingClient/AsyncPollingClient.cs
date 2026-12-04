@@ -22,15 +22,17 @@ namespace NEventStore.PollingClient
             /// How many retries we did on a hole.
             /// </summary>
             public int NumOfRetries { get; private set; }
-            /// <summary>
-            /// Max number of retries before skipping the hole.
-            /// </summary>
-            public int MaxNumOfRetriesBeforeSkip { get; set; } = 5;
+            private readonly int _maxNumOfRetriesBeforeSkip;
 
-            public CommitSequencer(AsyncPollingClientObserver observer, long checkpoint)
+            /// <summary>Starts gap detection at the saved checkpoint with this client's retry limit.</summary>
+            /// <param name="observer">The observer that tracks delivered checkpoints.</param>
+            /// <param name="checkpoint">The last processed checkpoint.</param>
+            /// <param name="maxNumOfRetriesBeforeSkip">The number of retries before offering a higher commit.</param>
+            public CommitSequencer(AsyncPollingClientObserver observer, long checkpoint, int maxNumOfRetriesBeforeSkip)
             {
                 _observer = observer;
                 _observer.ProcessedCheckpoint = checkpoint;
+                _maxNumOfRetriesBeforeSkip = maxNumOfRetriesBeforeSkip;
             }
 
             public Task OnCompletedAsync(CancellationToken cancellationToken = default)
@@ -47,7 +49,7 @@ namespace NEventStore.PollingClient
             {
                 if (value.CheckpointToken != _observer.ProcessedCheckpoint + 1)
                 {
-                    if (NumOfRetries < MaxNumOfRetriesBeforeSkip)
+                    if (NumOfRetries < _maxNumOfRetriesBeforeSkip)
                     {
                         NumOfRetries++;
                         if (_logger.IsEnabled(LogLevel.Debug))
@@ -168,6 +170,8 @@ namespace NEventStore.PollingClient
         private readonly AsyncPollingClientObserver _commitObserver;
         private readonly Int32 _waitInterval;
         private readonly int _holeDetectionWaitInterval;
+        private const int DefaultMaxNumOfRetriesBeforeSkip = 5;
+        private readonly int _maxNumOfRetriesBeforeSkip;
         private Func<long, CancellationToken, Task>? _pollingFunc;
         private Int64 _checkpointToken;
         private CancellationTokenSource? _cancellationTokenSource;
@@ -188,6 +192,26 @@ namespace NEventStore.PollingClient
             IAsyncObserver<ICommit> commitObserver,
             Int32 waitInterval = 100,
             Int32 holeDetectionWaitInterval = 0)
+            : this(persistStreams, commitObserver, waitInterval, holeDetectionWaitInterval, DefaultMaxNumOfRetriesBeforeSkip)
+        {
+            // Keep the original constructor signature and five-retry behavior for existing callers.
+        }
+
+        /// <summary>Creates a polling client with a custom retry limit for legacy gap detection.</summary>
+        /// <param name="persistStreams">The store to poll.</param>
+        /// <param name="commitObserver">The observer to notify.</param>
+        /// <param name="waitInterval">The delay in milliseconds between idle polls.</param>
+        /// <param name="holeDetectionWaitInterval">The delay in milliseconds between legacy gap retries; zero disables gap detection.</param>
+        /// <param name="maxNumOfRetriesBeforeSkip">The positive number of retries before offering a higher commit.</param>
+        /// <remarks>Safe polling bypasses timed gap detection and does not use this limit.</remarks>
+        /// <exception cref="ArgumentNullException"><paramref name="persistStreams"/> or <paramref name="commitObserver"/> is null.</exception>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxNumOfRetriesBeforeSkip"/> is less than one.</exception>
+        public AsyncPollingClient(
+            IPersistStreams persistStreams,
+            IAsyncObserver<ICommit> commitObserver,
+            Int32 waitInterval,
+            Int32 holeDetectionWaitInterval,
+            Int32 maxNumOfRetriesBeforeSkip)
         {
             if (commitObserver is null)
             {
@@ -199,6 +223,11 @@ namespace NEventStore.PollingClient
             _logger = LogFactory.BuildLogger(GetType());
             _waitInterval = waitInterval;
             _holeDetectionWaitInterval = holeDetectionWaitInterval;
+            if (maxNumOfRetriesBeforeSkip < 1)
+            {
+                throw new ArgumentOutOfRangeException(nameof(maxNumOfRetriesBeforeSkip), "The retry count must be positive.");
+            }
+            _maxNumOfRetriesBeforeSkip = maxNumOfRetriesBeforeSkip;
             LastActivityTimestamp = DateTime.UtcNow;
         }
 
@@ -286,7 +315,8 @@ namespace NEventStore.PollingClient
             IAsyncObserver<ICommit> commitObserver;
             if (_holeDetectionWaitInterval > 0)
             {
-                _commitSequencer = new CommitSequencer(_commitObserver, _checkpointToken);
+                // Only legacy polling uses the configured retry limit; safe polling returned above.
+                _commitSequencer = new CommitSequencer(_commitObserver, _checkpointToken, _maxNumOfRetriesBeforeSkip);
                 commitObserver = _commitSequencer;
             }
             else
