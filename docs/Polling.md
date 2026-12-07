@@ -114,6 +114,101 @@ and return, or return `false` from `OnNextAsync` to stop delivery. Safe mode
 does not acknowledge that commit. If you also call `PollAsync` directly,
 await that task separately; `StopAsync()` joins only the background worker.
 
+### Stop from an observer without waiting on the worker
+
+The observer can ask to stop before handling a commit, or signal an error.
+The code that started the client (the subscription owner) receives that
+signal and waits for shutdown outside the callback.
+
+#### Supply the application shutdown token
+
+`applicationStopping` is a standard .NET `CancellationToken` supplied by
+your application. NEventStore does not create it. In a console app, create
+a `CancellationTokenSource` and cancel it on Ctrl+C:
+
+```csharp
+using var shutdown = new CancellationTokenSource();
+
+ConsoleCancelEventHandler onCtrlC = (_, args) =>
+{
+    args.Cancel = true; // Let the owner finish shutting down before the process exits.
+    shutdown.Cancel();
+};
+Console.CancelKeyPress += onCtrlC;
+try
+{
+    var savedCheckpoint = await LoadCheckpointAsync();
+    await RunProjectionAsync(store, savedCheckpoint, shutdown.Token);
+}
+finally
+{
+    Console.CancelKeyPress -= onCtrlC;
+}
+```
+
+In a .NET `BackgroundService`, pass the `stoppingToken` supplied to
+`ExecuteAsync` instead. If you're wiring this up elsewhere in a Generic
+Host, pass `IHostApplicationLifetime.ApplicationStopping`. You don't need
+the console handler when the host already supplies a token.
+
+#### Have the owner await shutdown
+
+`ShouldPauseBefore` and `ApplyAndSaveAsync` are your projection code.
+The application token and the observer callbacks only **request** shutdown.
+The owner awaits `StopAsync()` after the request, not inside the callback.
+
+```csharp
+async Task RunProjectionAsync(
+    IStoreEvents store, long savedCheckpoint, CancellationToken applicationStopping)
+{
+    var stopRequested = new TaskCompletionSource<Exception?>(
+        TaskCreationOptions.RunContinuationsAsynchronously);
+    using var registration = applicationStopping.Register(
+        () => stopRequested.TrySetResult(null));
+
+    var observer = new LambdaAsyncObserver<ICommit>(
+        async (commit, token) =>
+        {
+            if (stopRequested.Task.IsCompleted || ShouldPauseBefore(commit))
+            {
+                stopRequested.TrySetResult(null);
+                return false; // Do not handle or save this commit.
+            }
+
+            await ApplyAndSaveAsync(commit, commit.CheckpointToken, token);
+            return true;
+        },
+        onErrorAsync: (error, _) =>
+        {
+            stopRequested.TrySetResult(error);
+            return Task.CompletedTask; // Do not wait for StopAsync here.
+        });
+
+    await using var client = new AsyncPollingClient(store.Advanced, observer);
+    client.Start(savedCheckpoint, requireSafePolling: true);
+
+    var error = await stopRequested.Task;
+    await client.StopAsync(); // Outside the callback; waits for the worker.
+    if (error is not null)
+        Console.Error.WriteLine(error);
+}
+```
+
+This signal handles errors delivered to `OnErrorAsync`. If a provider throws
+without notifying the observer, the worker can exit with `LastPollingError`
+set instead; monitor that property separately.
+
+### Resume after stopping before a commit
+
+The next time you run the projection, load the checkpoint that was actually
+saved and pass the new run's shutdown token. The console example already does
+this each time it starts, and `RunProjectionAsync` creates a fresh observer and
+stop signal. For example, if the last saved checkpoint is 41 and the observer
+returned `false` before applying 42, pass 41 so safe polling can deliver 42
+again. Don't reuse a token already canceled by the previous shutdown.
+
+### Report an error without requesting shutdown
+
 Some providers can notify `IAsyncObserver<ICommit>.OnErrorAsync` without throwing,
 so the async loop may retry without setting `LastPollingError`. Supply an
 explicit error callback when using `LambdaAsyncObserver<ICommit>`:

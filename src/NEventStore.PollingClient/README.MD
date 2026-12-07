@@ -43,7 +43,7 @@ Safe mode bypasses the timed sequencer and fails at startup if the provider
 does not advertise support. Legacy start overloads remain unchanged. Save the
 original checkpoint after handling the commit successfully and use it to
 resume. See the [full setup and recovery examples](../../docs/Polling.md#save-stop-and-resume)
-for handling errors, stopping, and restarting.
+for handling errors, stopping, and restarting. The [observer shutdown example](../../docs/Polling.md#stop-from-an-observer-without-waiting-on-the-worker) shows how the callback signals the owner without waiting on itself.
 
 ## Historical Rx-based client
 
