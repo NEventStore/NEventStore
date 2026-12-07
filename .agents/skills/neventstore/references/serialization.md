@@ -37,3 +37,5 @@ public sealed class ItemAdded
 Substitute the namespace from the table and the constructor: `new JsonSerializer(null)`, `new BsonSerializer()`, or `new MsgPackSerializer()`. Test `new BinarySerializer()` only in the isolated legacy case described above with a trusted fixture.
 
 A round-trip using only the new writer does not prove backward compatibility. Before a serializer change, load representative saved event and snapshot bytes from the old application, then read them with the candidate and assert their runtime types and values. Include polymorphic event bodies and actual options. If a rolling deployment must support old readers, separately check that the old configuration can read newly written payloads.
+
+**Further reading (10.2.1):** [serializer compatibility notes](https://github.com/NEventStore/NEventStore/blob/10.2.1/Changelog.md#systemtextjson-serializer) and [System.Text.Json wireup options](https://github.com/NEventStore/NEventStore/blob/10.2.1/src/NEventStore.Serialization.SystemTextJson/SystemTextJsonSerializationWireupExtension.cs).

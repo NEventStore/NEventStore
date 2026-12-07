@@ -13,6 +13,7 @@
 - Added an `AsyncPollingClient` constructor overload to configure [legacy gap retries](docs/Polling.md#legacy-async-sequencer). Existing callers still get five retries; safe polling does not use this setting. [#425](https://github.com/NEventStore/NEventStore/issues/425)
 
 - Added the installable `neventstore` consumer skill covering all seven packages and README installation instructions ([#551](https://github.com/NEventStore/NEventStore/issues/551)).
+- Added verified, release-versioned consumer references and a snapshot replay example after auditing the docs and wiki ([#553](https://github.com/NEventStore/NEventStore/issues/553)).
 
 ### Breaking Changes
 

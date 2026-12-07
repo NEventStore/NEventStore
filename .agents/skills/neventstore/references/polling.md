@@ -2,7 +2,7 @@
 
 Install `NEventStore.PollingClient` alongside the core package. Use `AsyncPollingClient` when handlers perform asynchronous work, or `PollingClient2` for synchronous callbacks. Use the persistence checkpoint provided by `ICommit.CheckpointToken`, with a separate saved position for each projection and feed scope. Enabling a different feed or bucket requires its own checkpoint policy.
 
-Apply projection writes before recording the checkpoint. Prefer one transaction for the effects, deduplication marker and checkpoint when they share a database. Otherwise make effects idempotent, so interruption after the write but before the checkpoint does not cause a second effect. Avoid claiming exactly-once delivery. Stop and await the polling client before disposing the store; let the observer respect cancellation and surface failures.
+Apply projection writes before recording the checkpoint. Prefer one transaction for the effects, deduplication marker and checkpoint when they share a database. Otherwise make effects idempotent, so interruption after the write but before the checkpoint does not cause a second effect. Avoid claiming exactly-once delivery. The application owns checkpoint persistence; current NEventStore does not maintain a global dispatched flag per commit. Stop and await the polling client before disposing the store; let the observer respect cancellation and surface failures.
 
 ## Verify restart against a deliberately stale checkpoint
 
@@ -59,3 +59,5 @@ async Task PollOnce(long fromCheckpoint, bool saveCheckpoint)
         throw new InvalidOperationException("Did not resume after the requested checkpoint.");
 }
 ```
+
+**Further reading (10.2.1):** [sync and async polling example](https://github.com/NEventStore/NEventStore/blob/10.2.1/src/NEventStore.PollingClientExample/MainProgram.cs) and [async client API](https://github.com/NEventStore/NEventStore/blob/10.2.1/src/NEventStore.PollingClient/AsyncPollingClient.cs). The example's checkpoint loader is a stub; use durable storage in an application.
