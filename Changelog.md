@@ -2,13 +2,26 @@
 
 ## Unreleased
 
+## 10.3.0
+
 ### Added
 
-- Added opt-in safe checkpoint polling for providers that guarantee resumable reads. The in-memory provider now publishes checkpoints in allocation order. Legacy polling stays available and MongoDB and SQL support are tracked separately. [#425](https://github.com/NEventStore/NEventStore/issues/425)
+- Updated MessagePack serializer to 4.0.0
+
+- Added opt-in safe checkpoint polling for providers (`ISafeCheckpointPolling` interface) that guarantee resumable reads. The in-memory provider now publishes checkpoints in allocation order. Legacy polling stays available and MongoDB and SQL support are tracked separately. [#425](https://github.com/NEventStore/NEventStore/issues/425)
 
 - Added an `AsyncPollingClient` constructor overload to configure [legacy gap retries](docs/Polling.md#legacy-async-sequencer). Existing callers still get five retries; safe polling does not use this setting. [#425](https://github.com/NEventStore/NEventStore/issues/425)
 
+- Added the installable `neventstore` consumer skill covering all seven packages and README installation instructions ([#551](https://github.com/NEventStore/NEventStore/issues/551)).
+- Added consumer examples for snapshot replay, polling and serialization ([#553](https://github.com/NEventStore/NEventStore/issues/553)).
+
+### Fixed
+
+- Async polling retains the requested checkpoint when the first read is empty. In-memory checkpoint resets and removals are serialized with appends.
+
 ### Breaking Changes
+
+- `NEventStore.Serialization.MsgPack` now depends on MessagePack 4.0.0. Migrate custom v3 resolvers and options to the v4 API and verify existing persisted payloads. See [MessagePack migration](.agents/skills/neventstore/references/upgrade-10.3.0.md#messagepack-4).
 
 - `AsyncPollingClient.StopAsync()`, `DisposeAsync()`, and `Dispose()` now fail with `InvalidOperationException` when called from the same active background worker, instead of waiting for themselves. Shut down from the subscription owner as shown in the [polling guide](docs/Polling.md#save-stop-and-resume). [#556](https://github.com/NEventStore/NEventStore/issues/556)
 

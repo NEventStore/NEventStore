@@ -1,5 +1,4 @@
 using MessagePack;
-using MessagePack.Resolvers;
 using Microsoft.Extensions.Logging;
 using NEventStore.Logging;
 
@@ -22,7 +21,7 @@ namespace NEventStore.Serialization.MsgPack
         /// <param name="options">MsgPack Options.</param>
         public MsgPackSerializer(MessagePackSerializerOptions? options = null)
         {
-            _options = options ?? new MessagePackSerializerOptions(TypelessContractlessStandardResolver.Instance);
+            _options = options ?? new MessagePackSerializerOptions(MessagePackFormatterFactory.Default.WithTypeless(TypelessTypeLoader.LoadAnyType()));
         }
 
         /// <summary>
@@ -30,7 +29,7 @@ namespace NEventStore.Serialization.MsgPack
         /// </summary>
         /// <typeparam name="T">Object type</typeparam>
         /// <param name="output">Output stream</param>
-        /// <param name="graph">Object to deserialize.</param>
+        /// <param name="graph">Object to serialize.</param>
         public virtual void Serialize<T>(Stream output, T graph) where T : notnull
         {
             if (Logger.IsEnabled(LogLevel.Trace))

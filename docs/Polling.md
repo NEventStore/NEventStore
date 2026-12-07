@@ -50,13 +50,10 @@ the built-in in-memory provider can be used without provider-specific options:
 using var store = Wireup.Init().UsingInMemoryPersistence().Build();
 ```
 
-For a database provider, use a version that implements
-`ISafeCheckpointPolling` and follow its configuration instructions for readers,
-writers, and storage initialization. Some providers require every writer
-sharing the store to opt in together. For SQL, launch polling outside any
-ambient transaction. For MongoDB using public Wireup, call
-`InitializeStorageEngine()` before `Build()` so topology and capability are
-established before starting the client.
+For a database provider, check that its separately released package implements
+`ISafeCheckpointPolling` and supports it in your deployment. Follow that
+provider's configuration instructions for readers, writers, and storage
+initialization.
 
 Choose **one** of these start calls per client:
 
