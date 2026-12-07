@@ -1,14 +1,11 @@
 # Safe checkpoint polling
 
-Use this reference only when the installed polling package exposes
-`requireSafePolling` and the selected provider version and deployment support
-it. This API is **not in 10.2.1**. Confirm support before switching an existing
-projection; do not infer it from the presence of the core API alone.
+Safe checkpoint polling is opt-in in 10.3.0. Use both the 10.3.0 core and polling packages and confirm that the selected persistence provider and deployment support the capability.
 
 - Initialize storage as required by the provider before starting. Use
   `store.Advanced` so pipeline hooks still apply. Hooks may filter a commit
   but must not rewrite its checkpoint. The in-memory provider supports the
-  capability in these versions; SQL and MongoDB providers are separate
+  capability; SQL and MongoDB providers are separate
   packages with their own version, initialization, and deployment requirements.
 - Start at the application's last durably handled checkpoint. The provider
   bounds the visible window; missing checkpoint numbers do not have to be
@@ -20,10 +17,12 @@ projection; do not infer it from the presence of the core API alone.
   data, or switching stores. If a safe read fails or times out, retain the
   saved position. Do not jump to the highest checkpoint observed.
 
-## Async: stop before a commit, then resume
+For synchronous polling, pass `requireSafePolling: true` to `StartFrom` or `StartFromBucket`.
 
-This runnable console example uses Core and PollingClient packages with the
-new API and the built-in in-memory provider. In an application, replace the
+## Stop before a commit and resume asynchronously
+
+Run this with `NEventStore` and `NEventStore.PollingClient` 10.3.0 and the
+built-in in-memory provider. In an application, replace the
 example checkpoint variable with durable storage. The stop signal is owned by
 each run; the observer does not wait on its worker. An error follows the same
 route to the owner.

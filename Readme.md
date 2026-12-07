@@ -40,19 +40,19 @@ ChangeLog can be [found here](https://github.com/NEventStore/NEventStore/blob/ma
 
 ## Install the consumer skill
 
-Install the `neventstore` skill for coding agents from the release branch once it contains the skill:
+The `neventstore` skill gives your coding agent instructions for using NEventStore. Install the NuGet packages your .NET application needs separately. Select `neventstore` for application work. The other skills are for repository maintainers.
+
+For the latest stable guidance, use the `master` release branch once it contains the skill.
 
 ```bash
-npx skills add https://github.com/NEventStore/NEventStore/tree/master/.agents/skills/neventstore --skill neventstore
+npx skills add "NEventStore/NEventStore#master" --skill "neventstore"
 ```
 
-For a reproducible installation, replace `<release-tag>` with a release tag that contains the skill:
+For reproducible guidance matching NEventStore 10.3.0, use its tag once the tag has been published with the skill.
 
 ```bash
-npx skills add "NEventStore/NEventStore#<release-tag>" --skill neventstore
+npx skills add "NEventStore/NEventStore#10.3.0" --skill "neventstore"
 ```
-
-This installs the agent skill, not the NuGet packages. Add only the NuGet packages your application needs.
 
 ### Developed with:
 
