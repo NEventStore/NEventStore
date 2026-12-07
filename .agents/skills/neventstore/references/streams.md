@@ -6,7 +6,7 @@ A bucket and stream ID identify a stream. A **stream revision** counts events wi
 
 ## Append, replay, and detect an outdated writer
 
-Run the following as `Program.cs` in a clean console project referencing `NEventStore`. The two writers are opened at the same revision, then committed in a deterministic order.
+Run the following as `Program.cs` in a clean console project referencing `NEventStore` 10.3.0. The two writers are opened at the same revision, then committed in a deterministic order.
 
 ```csharp
 using NEventStore;
@@ -66,5 +66,3 @@ public sealed record ItemAdded(string Sku);
 Configure logging at application startup with `Wireup.Init().WithLoggerFactory(loggerFactory)` before selecting persistence. It uses the library's shared logger factory configuration; do not assume it is isolated per store. Avoid the old `ILog` and `LogToOutputWindow()` examples.
 
 Use `InitializeStorageEngine()` only where the selected provider and deployment process require it. Schema/index initialization and ambient transaction support are provider-specific; do not copy legacy SQL wireup into a different provider.
-
-**Further reading (10.2.1):** [stream and snapshot example](https://github.com/NEventStore/NEventStore/blob/10.2.1/src/NEventStore.Example/MainProgram.cs) and [logging wireup](https://github.com/NEventStore/NEventStore/blob/10.2.1/src/NEventStore/LoggingWireupExtensions.cs).
