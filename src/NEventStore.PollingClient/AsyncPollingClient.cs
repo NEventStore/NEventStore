@@ -165,6 +165,15 @@ namespace NEventStore.PollingClient
 #endif
         }
 
+        /// <summary>Tracks whether a captured background polling context still belongs to a running worker.</summary>
+        private sealed class WorkerLifetime
+        {
+            public volatile bool IsActive = true;
+        }
+
+        // Set once per worker, not per delivery. The marker follows observer awaits without
+        // changing the fast path for synchronously completing observers.
+        private readonly AsyncLocal<WorkerLifetime?> _workerLifetime = new();
         private readonly ILogger _logger;
         private readonly IPersistStreams _persistStreams;
         private readonly AsyncPollingClientObserver _commitObserver;
@@ -342,8 +351,12 @@ namespace NEventStore.PollingClient
             _pollingTask = Task.Run(() => PollingLoopAsync(cancellationToken), CancellationToken.None);
         }
 
+        /// <summary>Runs background polls until canceled or stopped by the observer.</summary>
+        /// <param name="cancellationToken">The token that requests shutdown of this worker.</param>
         private async Task PollingLoopAsync(CancellationToken cancellationToken)
         {
+            var lifetime = new WorkerLifetime();
+            _workerLifetime.Value = lifetime;
             try
             {
                 while (!cancellationToken.IsCancellationRequested && !_commitObserver.StopPolling)
@@ -371,13 +384,25 @@ namespace NEventStore.PollingClient
                 }
                 LastPollingError = ex.Message;
             }
+            finally
+            {
+                // Detached work can inherit this context. Once this worker exits, the
+                // inherited marker must not prevent that work from stopping a later run.
+                lifetime.IsActive = false;
+                _workerLifetime.Value = null;
+            }
         }
 
-        /// <summary>
-        /// Stop the polling client.
-        /// </summary>
+        /// <summary>Requests cancellation and waits for the background polling worker to exit.</summary>
+        /// <remarks>Call from the subscription owner, outside callbacks on this client's background worker.</remarks>
+        /// <exception cref="InvalidOperationException">Called from this client's active background polling context.</exception>
         public async Task StopAsync()
         {
+            // The worker is waiting for its callback, so it cannot also be joined from that
+            // callback. Reject before canceling or clearing the owner's handle to the worker.
+            if (_workerLifetime.Value?.IsActive == true)
+                throw new InvalidOperationException("The polling worker cannot stop or dispose itself. Signal the subscription owner and return so the owner can await shutdown.");
+
             var cancellationTokenSource = _cancellationTokenSource;
             var pollingTask = _pollingTask;
 
@@ -468,9 +493,8 @@ namespace NEventStore.PollingClient
 
         private Boolean _isDisposed;
 
-        /// <summary>
-        /// Dispose the polling client.
-        /// </summary>
+        /// <summary>Stops and disposes the polling client.</summary>
+        /// <exception cref="InvalidOperationException">Called from this client's active background polling context.</exception>
         public void Dispose()
         {
             Dispose(true);
@@ -493,9 +517,8 @@ namespace NEventStore.PollingClient
             _isDisposed = true;
         }
 
-        /// <summary>
-        /// Dispose the polling client asynchronously.
-        /// </summary>
+        /// <summary>Stops and disposes the polling client asynchronously.</summary>
+        /// <exception cref="InvalidOperationException">Called from this client's active background polling context.</exception>
         public async ValueTask DisposeAsync()
         {
             await DisposeAsync(true).ConfigureAwait(false);

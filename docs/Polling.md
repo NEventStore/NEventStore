@@ -106,6 +106,14 @@ the provider, the background loop records `LastPollingError` and exits. Use a
 fresh client or await `StopAsync()` before starting the same instance again.
 On a reused async client, `LastPollingError` can still contain the prior error.
 
+An async observer running on the background worker cannot stop or dispose its
+own client. `StopAsync()`, `DisposeAsync()`, and `Dispose()` report
+`InvalidOperationException` there rather than waiting on that same worker.
+Let the subscription owner await shutdown outside the callback: signal the owner
+and return, or return `false` from `OnNextAsync` to stop delivery. Safe mode
+does not acknowledge that commit. If you also call `PollAsync` directly,
+await that task separately; `StopAsync()` joins only the background worker.
+
 Some providers can notify `IAsyncObserver<ICommit>.OnErrorAsync` without throwing,
 so the async loop may retry without setting `LastPollingError`. Supply an
 explicit error callback when using `LambdaAsyncObserver<ICommit>`:
