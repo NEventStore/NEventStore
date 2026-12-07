@@ -12,6 +12,8 @@
 
 - Added an `AsyncPollingClient` constructor overload to configure [legacy gap retries](docs/Polling.md#legacy-async-sequencer). Existing callers still get five retries; safe polling does not use this setting. [#425](https://github.com/NEventStore/NEventStore/issues/425)
 
+- Added the installable `neventstore` consumer skill covering all seven packages and README installation instructions ([#551](https://github.com/NEventStore/NEventStore/issues/551)).
+
 ### Breaking Changes
 
 - `AsyncPollingClient.StopAsync()`, `DisposeAsync()`, and `Dispose()` now fail with `InvalidOperationException` when called from the same active background worker, instead of waiting for themselves. Shut down from the subscription owner as shown in the [polling guide](docs/Polling.md#save-stop-and-resume). [#556](https://github.com/NEventStore/NEventStore/issues/556)

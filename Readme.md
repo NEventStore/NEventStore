@@ -38,6 +38,22 @@ See [configuring commit polling](docs/Polling.md) for PollingClient setup and ch
 
 ChangeLog can be [found here](https://github.com/NEventStore/NEventStore/blob/master/Changelog.md)
 
+## Install the consumer skill
+
+Install the `neventstore` skill for coding agents from the release branch:
+
+```bash
+npx skills add https://github.com/NEventStore/NEventStore/tree/master/.agents/skills/neventstore --skill neventstore
+```
+
+For a reproducible installation, replace `<release-tag>` with a release tag that contains the skill:
+
+```bash
+npx skills add "NEventStore/NEventStore@<release-tag>" --skill neventstore
+```
+
+This installs the agent skill, not the NuGet packages. Add only the NuGet packages your application needs.
+
 ### Developed with:
 
 [![Resharper](http://neventstore.org/images/logo_resharper_small.gif)](http://www.jetbrains.com/resharper/)
