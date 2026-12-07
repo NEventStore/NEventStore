@@ -40,7 +40,7 @@ ChangeLog can be [found here](https://github.com/NEventStore/NEventStore/blob/ma
 
 ## Install the consumer skill
 
-Install the `neventstore` skill for coding agents from the release branch:
+Install the `neventstore` skill for coding agents from the release branch once it contains the skill:
 
 ```bash
 npx skills add https://github.com/NEventStore/NEventStore/tree/master/.agents/skills/neventstore --skill neventstore
@@ -49,7 +49,7 @@ npx skills add https://github.com/NEventStore/NEventStore/tree/master/.agents/sk
 For a reproducible installation, replace `<release-tag>` with a release tag that contains the skill:
 
 ```bash
-npx skills add "NEventStore/NEventStore@<release-tag>" --skill neventstore
+npx skills add "NEventStore/NEventStore#<release-tag>" --skill neventstore
 ```
 
 This installs the agent skill, not the NuGet packages. Add only the NuGet packages your application needs.
