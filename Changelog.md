@@ -12,6 +12,8 @@
 
 - `AsyncPollingClient.StopAsync()`, `DisposeAsync()`, and `Dispose()` now fail with `InvalidOperationException` when called from the same active background worker, instead of waiting for themselves. Shut down from the subscription owner as shown in the [polling guide](docs/Polling.md#save-stop-and-resume). [#556](https://github.com/NEventStore/NEventStore/issues/556)
 
+- `PollingClient2.StartFrom()` and `StartFromBucket()` now throw `InvalidOperationException` after `Stop()` or `HandlingResult.Stop`, instead of appearing to start a worker that cannot run. [Resume with a new client](docs/Polling.md#resume-a-stopped-synchronous-client) and the last durable checkpoint. [#557](https://github.com/NEventStore/NEventStore/issues/557)
+
 ## 10.2.1
 
 Maintenance release to address security issues in dependencies and remove compilation warnings.

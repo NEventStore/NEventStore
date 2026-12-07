@@ -24,7 +24,7 @@ namespace NEventStore.PollingClient
             /// </summary>
             Retry = 1,
             /// <summary>
-            /// Stop the polling client.
+            /// Permanently stop this polling client without advancing past the current commit.
             /// </summary>
             Stop = 2,
         }
@@ -38,6 +38,7 @@ namespace NEventStore.PollingClient
         private readonly Int32 _waitInterval;
         private readonly Thread _pollingThread;
         private readonly System.Timers.Timer _pollingWakeUpTimer;
+        private readonly object _lifecycleSync = new();
 
         private Func<IEnumerable<ICommit>>? _pollingFunc;
 
@@ -87,22 +88,21 @@ namespace NEventStore.PollingClient
 
         /// <summary>Starts legacy polling across all buckets.</summary>
         /// <param name="checkpointToken">The last successfully processed checkpoint, or zero to start at the beginning.</param>
+        /// <exception cref="InvalidOperationException">This client has already been stopped.</exception>
         public void StartFrom(Int64 checkpointToken = 0) => StartFrom(checkpointToken, false);
 
         /// <summary>Starts polling across all buckets.</summary>
         /// <param name="checkpointToken">The last successfully processed checkpoint, or zero to start at the beginning.</param>
         /// <param name="requireSafePolling"><see langword="true"/> to require safe polling; <see langword="false"/> to use legacy polling.</param>
         /// <exception cref="NotSupportedException">Safe polling was requested, but the persistence provider does not support it.</exception>
-        public void StartFrom(long checkpointToken, bool requireSafePolling)
-        {
-            ConfigurePollingFunction(requireSafePolling: requireSafePolling);
-            _checkpointToken = checkpointToken;
-            StartPollingThread();
-        }
+        /// <exception cref="InvalidOperationException">This client has already been stopped.</exception>
+        public void StartFrom(long checkpointToken, bool requireSafePolling) =>
+            StartCore(null, checkpointToken, requireSafePolling);
 
         /// <summary>Starts legacy polling for the specified bucket.</summary>
         /// <param name="bucketId">The bucket to poll.</param>
         /// <param name="checkpointToken">The last successfully processed checkpoint, or zero to start at the beginning.</param>
+        /// <exception cref="InvalidOperationException">This client has already been stopped.</exception>
         public void StartFromBucket(string bucketId, Int64 checkpointToken = 0) =>
             StartFromBucket(bucketId, checkpointToken, false);
 
@@ -111,19 +111,28 @@ namespace NEventStore.PollingClient
         /// <param name="checkpointToken">The last successfully processed checkpoint, or zero to start at the beginning.</param>
         /// <param name="requireSafePolling"><see langword="true"/> to require safe polling; <see langword="false"/> to use legacy polling.</param>
         /// <exception cref="NotSupportedException">Safe polling was requested, but the persistence provider does not support it.</exception>
-        public void StartFromBucket(string bucketId, long checkpointToken, bool requireSafePolling)
-        {
-            ConfigurePollingFunction(bucketId, requireSafePolling);
-            _checkpointToken = checkpointToken;
-            StartPollingThread();
-        }
+        /// <exception cref="InvalidOperationException">This client has already been stopped.</exception>
+        public void StartFromBucket(string bucketId, long checkpointToken, bool requireSafePolling) =>
+            StartCore(bucketId, checkpointToken, requireSafePolling);
 
-        /// <summary>
-        /// Simply start the timer that will queue wake up tokens.
-        /// </summary>
-        private void StartPollingThread()
+        /// <summary>Starts the timer for the requested scope on this client's original worker.</summary>
+        /// <param name="bucketId">The bucket to poll, or <see langword="null"/> to poll all buckets.</param>
+        /// <param name="checkpointToken">The last successfully processed checkpoint.</param>
+        /// <param name="requireSafePolling">Whether the provider must support safe polling.</param>
+        /// <exception cref="InvalidOperationException">This client has already been stopped.</exception>
+        /// <exception cref="NotSupportedException">The provider does not support requested safe polling.</exception>
+        private void StartCore(string? bucketId, long checkpointToken, bool requireSafePolling)
         {
-            _pollingWakeUpTimer.Start();
+            // Serialize Start with Stop so Start cannot rearm the timer after shutdown.
+            lock (_lifecycleSync)
+            {
+                if (_stopRequest)
+                    throw new InvalidOperationException("This polling client has stopped. Create a new PollingClient2 to resume from the last saved checkpoint.");
+
+                ConfigurePollingFunction(bucketId, requireSafePolling);
+                _checkpointToken = checkpointToken;
+                _pollingWakeUpTimer.Start();
+            }
         }
 
         /// <summary>Selects a safe or legacy read for the requested bucket scope.</summary>
@@ -144,13 +153,15 @@ namespace NEventStore.PollingClient
                 _pollingFunc = () => _persistStreams.GetFrom(bucketId, _checkpointToken);
         }
 
-        /// <summary>
-        /// Stop the polling client.
-        /// </summary>
+        /// <summary>Requests permanent shutdown of this polling client.</summary>
+        /// <remarks>This does not cancel or wait for an in-flight read or handler. Use a new client to resume.</remarks>
         public void Stop()
         {
-            _stopRequest = true;
-            _pollingWakeUpTimer?.Stop();
+            lock (_lifecycleSync)
+            {
+                _stopRequest = true;
+                _pollingWakeUpTimer.Stop();
+            }
 
             WakeUpPollingClient();
         }
@@ -181,7 +192,8 @@ namespace NEventStore.PollingClient
 
         private int _isPolling;
 
-        private Boolean _stopRequest;
+        // The worker observes the terminal request without taking the lifecycle lock.
+        private volatile Boolean _stopRequest;
 
         /// <summary>
         /// This blocking collection is used to Wake up the polling thread

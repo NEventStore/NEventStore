@@ -81,7 +81,8 @@ in `NEventStore`. Safe polling bypasses timed gap detection even if an async
 client was constructed with a positive `holeDetectionWaitInterval` or custom
 `maxNumOfRetriesBeforeSkip`. If the
 provider does not advertise support, startup throws `NotSupportedException`
-instead of silently using legacy polling. Legacy start overloads remain unchanged.
+instead of silently using legacy polling. Start overloads without
+`requireSafePolling` still select legacy polling.
 
 ## Save, stop, and resume
 
@@ -100,9 +101,7 @@ acknowledging that commit internally. After stopping, restart from the
 application's last durably handled checkpoint, not from an observed higher
 checkpoint or the provider's upper bound.
 
-Call `Stop()` on the synchronous client; an in-flight synchronous database
-call is not canceled by this method. If an async polling exception escapes
-the provider, the background loop records `LastPollingError` and exits. Use a
+If an async polling exception escapes the provider, the background loop records `LastPollingError` and exits. Use a
 fresh client or await `StopAsync()` before starting the same instance again.
 On a reused async client, `LastPollingError` can still contain the prior error.
 
@@ -113,6 +112,34 @@ Let the subscription owner await shutdown outside the callback: signal the owner
 and return, or return `false` from `OnNextAsync` to stop delivery. Safe mode
 does not acknowledge that commit. If you also call `PollAsync` directly,
 await that task separately; `StopAsync()` joins only the background worker.
+
+### Resume a stopped synchronous client
+
+`PollingClient2.Stop()` and returning `HandlingResult.Stop` from the handler
+both permanently stop that instance. `StartFrom` and `StartFromBucket` then
+throw `InvalidOperationException`, in legacy and safe modes. `Stop()` only
+requests shutdown. It doesn't cancel a database call or wait for an in-flight
+read or handler. Keep the store alive until its in-flight work has finished,
+and coordinate that completion before starting another reader for the same
+projection.
+
+After the old client's in-flight work has finished, create a **new**
+`PollingClient2`. This example assumes a compatible provider and reloads the
+checkpoint durable storage recorded for that subscription:
+
+```csharp
+var lastSavedCheckpoint = await LoadCheckpointAsync();
+using var resumedClient = new PollingClient2(store.Advanced, commit =>
+{
+    ApplyAndSave(commit, commit.CheckpointToken);
+    return PollingClient2.HandlingResult.MoveToNext;
+});
+
+// Preserve the original scope and polling mode.
+resumedClient.StartFromBucket(bucketId, lastSavedCheckpoint, requireSafePolling: true);
+// For all buckets, use StartFrom(lastSavedCheckpoint, requireSafePolling: true) instead.
+// For legacy polling, omit requireSafePolling. Keep the client in scope while it runs.
+```
 
 ### Stop from an observer without waiting on the worker
 
