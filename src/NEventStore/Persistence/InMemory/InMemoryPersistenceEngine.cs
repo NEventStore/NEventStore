@@ -23,15 +23,18 @@ namespace NEventStore.Persistence.InMemory
         private bool _disposed;
         private long _checkpoint;
         private readonly Action<long>? _checkpointAllocated;
+        private readonly Action? _beforeCheckpointUpdate;
 
         /// <summary>Creates an in-memory persistence engine.</summary>
         public InMemoryPersistenceEngine() { }
 
-        /// <summary>Creates an in-memory engine with a test hook for checkpoint publication.</summary>
+        /// <summary>Creates an in-memory engine with hooks for testing checkpoint publication and maintenance.</summary>
         /// <param name="checkpointAllocated">The callback invoked after checkpoint allocation and before publication.</param>
-        internal InMemoryPersistenceEngine(Action<long> checkpointAllocated)
+        /// <param name="beforeCheckpointUpdate">The callback invoked before completing a reset or removing deleted checkpoints.</param>
+        internal InMemoryPersistenceEngine(Action<long> checkpointAllocated, Action? beforeCheckpointUpdate = null)
         {
             _checkpointAllocated = checkpointAllocated;
+            _beforeCheckpointUpdate = beforeCheckpointUpdate;
         }
 
         private Bucket this[string bucketId]
@@ -360,26 +363,30 @@ namespace NEventStore.Persistence.InMemory
                 Logger.LogWarning(Resources.PurgingStore);
             }
 
-            foreach (var bucket in _buckets.Values)
-            {
-                bucket.Purge();
-            }
-
+            // Hold the writer lock from bucket cleanup through checkpoint reset.
+            // A commit must be entirely before or after the reset.
             lock (_commitsByCheckpointSync)
             {
-                _commitsByCheckpoint.Clear();
-            }
+                foreach (var bucket in _buckets.Values)
+                {
+                    bucket.Purge();
+                }
 
-            Interlocked.Exchange(ref _checkpoint, 0);
+                ResetCheckpointIndex();
+            }
         }
 
         /// <inheritdoc/>
         public void Purge(string bucketId)
         {
             ThrowWhenDisposed();
-            if (_buckets.TryRemove(bucketId, out Bucket? bucket))
+            // Keep the bucket removal and its index update in the same checkpoint generation.
+            lock (_commitsByCheckpointSync)
             {
-                RemoveGlobalCommits(bucket.Purge());
+                if (_buckets.TryRemove(bucketId, out Bucket? bucket))
+                {
+                    RemoveGlobalCommits(bucket.Purge());
+                }
             }
         }
 
@@ -402,14 +409,12 @@ namespace NEventStore.Persistence.InMemory
         {
             ThrowWhenDisposed();
 
-            _buckets.Clear();
-
+            // Do not detach buckets while a writer can still publish from one of them.
             lock (_commitsByCheckpointSync)
             {
-                _commitsByCheckpoint.Clear();
+                _buckets.Clear();
+                ResetCheckpointIndex();
             }
-
-            Interlocked.Exchange(ref _checkpoint, 0);
         }
 
         /// <inheritdoc/>
@@ -420,11 +425,14 @@ namespace NEventStore.Persistence.InMemory
             {
                 Logger.LogWarning(Resources.DeletingStream, streamId, bucketId);
             }
-            if (!_buckets.TryGetValue(bucketId, out Bucket? bucket))
+            // Take the store lock before the bucket lock, as Commit does.
+            lock (_commitsByCheckpointSync)
             {
-                return;
+                if (_buckets.TryGetValue(bucketId, out Bucket? bucket))
+                {
+                    RemoveGlobalCommits(bucket.DeleteStream(streamId));
+                }
             }
-            RemoveGlobalCommits(bucket.DeleteStream(streamId));
         }
 
         /// <inheritdoc/>
@@ -465,6 +473,16 @@ namespace NEventStore.Persistence.InMemory
             throw new ObjectDisposedException(Resources.AlreadyDisposed);
         }
 
+        /// <summary>Resets the global index and allocator while the caller holds the store lock.</summary>
+        private void ResetCheckpointIndex()
+        {
+            _commitsByCheckpoint.Clear();
+            _beforeCheckpointUpdate?.Invoke();
+            Interlocked.Exchange(ref _checkpoint, 0);
+        }
+
+        /// <summary>Removes deleted commits from the global index while the caller holds the store lock.</summary>
+        /// <param name="commits">The commits removed from the bucket within the same critical section.</param>
         private void RemoveGlobalCommits(IReadOnlyCollection<InMemoryCommit> commits)
         {
             if (commits.Count == 0)
@@ -472,17 +490,14 @@ namespace NEventStore.Persistence.InMemory
                 return;
             }
 
-            lock (_commitsByCheckpointSync)
+            // A hard reset can reuse checkpoint numbers, so finish the bucket and index changes together.
+            _beforeCheckpointUpdate?.Invoke();
+            foreach (var commit in commits)
             {
-                // Delete and purge operations must update the global checkpoint index as well,
-                // otherwise later reads would return stale commits that no longer exist in a bucket.
-                foreach (var commit in commits)
+                int index = CheckpointSearch.FindCommitIndex(_commitsByCheckpoint, commit.CheckpointToken);
+                if (index >= 0)
                 {
-                    int index = CheckpointSearch.FindCommitIndex(_commitsByCheckpoint, commit.CheckpointToken);
-                    if (index >= 0)
-                    {
-                        _commitsByCheckpoint.RemoveAt(index);
-                    }
+                    _commitsByCheckpoint.RemoveAt(index);
                 }
             }
         }
